@@ -1,4 +1,5 @@
 use std::net::{TcpListener, TcpStream};
+use std::thread;
 
 fn handle_client(stream: TcpStream) {
     println!("New client connected...");
@@ -10,7 +11,9 @@ fn main() -> std::io::Result<()> {
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
-                handle_client(stream);
+                thread::spawn(move || {
+                    handle_client(stream);
+                });
             }
             Err(e) => {
                 println!("connection failed: {}", e);

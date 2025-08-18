@@ -3,28 +3,34 @@ use std::thread;
 use std::io::{BufRead, BufReader, Write};
 use std::sync::{Arc, Mutex};
 
-fn handle_client(stream: TcpStream, connections: Arc<Mutex<Vec<TcpStream>>>) {
+fn handle_client(stream: TcpStream, connections: Arc<Mutex<Vec<TcpStream>>>) -> std::io::Result<()> {
     println!("New client connected...");
-    connections.lock().unwrap().push(stream.try_clone().unwrap());
+
+    {
+        let mut cons = connections.lock().map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::Other, "error locking mutex")
+        })?;
+        cons.push(stream.try_clone()?);
+    }
 
     let reader = BufReader::new(stream);
     for line in reader.lines() {
-        match line {
-            Ok(line) => {
-                println!("Line: {}", line);
-                let mut cons = connections.lock().unwrap();
-                for connection in cons.iter_mut() {
-                    connection.write_all(line.as_bytes()).unwrap();
-                    connection.write_all(b"\n").unwrap();
-                }
-            }
-            Err(e) => {
-                println!("Error ready message: {}", e);
+        let line = line?;
+        println!("Line: {}", line);
+
+        let mut cons = connections.lock().map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::Other, "error locking mutex")
+        })?;
+        for connection in cons.iter_mut() {
+            if let Err(e) = connection.write_all(line.as_bytes()).and_then(|_| connection.write_all(b"\n")) {
+                eprintln!("Error reading line: {}", e);
             }
         }
     }
 
     println!("Client disconnected...");
+
+    Ok(())
 }
 
 fn main() -> std::io::Result<()> {
@@ -38,11 +44,13 @@ fn main() -> std::io::Result<()> {
                 let connections = Arc::clone(&connections);
 
                 thread::spawn(move || {
-                    handle_client(stream, connections);
+                    if let Err(e) = handle_client(stream, connections) {
+                        eprintln!("Client handle error: {}", e);
+                    }
                 });
             }
             Err(e) => {
-                println!("connection failed: {}", e);
+                eprintln!("connection failed: {}", e);
             }
         }
     }

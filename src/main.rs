@@ -12,7 +12,8 @@ fn handle_client(stream: TcpStream, connections: Arc<Mutex<Vec<TcpStream>>>) {
         match line {
             Ok(line) => {
                 println!("Line: {}", line);
-                for connection in connections.lock().unwrap().iter_mut() {
+                let mut cons = connections.lock().unwrap();
+                for connection in cons.iter_mut() {
                     connection.write_all(line.as_bytes()).unwrap();
                     connection.write_all(b"\n").unwrap();
                 }

@@ -1,16 +1,18 @@
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::thread;
 use std::io::{BufRead, BufReader, Write};
 use std::sync::{Arc, Mutex};
 
-fn handle_client(stream: TcpStream, connections: Arc<Mutex<Vec<TcpStream>>>) -> std::io::Result<()> {
+fn handle_client(stream: TcpStream, connections: Arc<Mutex<Vec<(SocketAddr, TcpStream)>>>) -> std::io::Result<()> {
     println!("New client connected...");
 
     {
+        let addr = stream.peer_addr()?;
+
         let mut cons = connections.lock().map_err(|_| {
             std::io::Error::new(std::io::ErrorKind::Other, "error locking mutex")
         })?;
-        cons.push(stream.try_clone()?);
+        cons.push((addr, stream.try_clone()?));
     }
 
     let reader = BufReader::new(stream);
@@ -21,7 +23,7 @@ fn handle_client(stream: TcpStream, connections: Arc<Mutex<Vec<TcpStream>>>) -> 
         let mut cons = connections.lock().map_err(|_| {
             std::io::Error::new(std::io::ErrorKind::Other, "error locking mutex")
         })?;
-        for connection in cons.iter_mut() {
+        for (_, connection) in cons.iter_mut() {
             if let Err(e) = connection.write_all(line.as_bytes()).and_then(|_| connection.write_all(b"\n")) {
                 eprintln!("Error reading line: {}", e);
             }
@@ -36,7 +38,7 @@ fn handle_client(stream: TcpStream, connections: Arc<Mutex<Vec<TcpStream>>>) -> 
 fn main() -> std::io::Result<()> {
     let listener = TcpListener::bind("127.0.0.1:7878")?;
 
-    let connections: Arc<Mutex<Vec<TcpStream>>> = Arc::new(Mutex::new(Vec::new()));
+    let connections: Arc<Mutex<Vec<(SocketAddr, TcpStream)>>> = Arc::new(Mutex::new(Vec::new()));
 
     for stream in listener.incoming() {
         match stream {

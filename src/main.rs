@@ -15,7 +15,10 @@ fn handle_client(stream: TcpStream, connections: Arc<Mutex<Vec<(SocketAddr, TcpS
         cons.push((addr, stream.try_clone()?));
     }
 
+    // get peer_addr first, otherwise bufreader takes ownership and we have problems
+    let peer_addr = stream.peer_addr()?;
     let reader = BufReader::new(stream);
+
     for line in reader.lines() {
         let line = line?;
         println!("Line: {}", line);
@@ -23,7 +26,11 @@ fn handle_client(stream: TcpStream, connections: Arc<Mutex<Vec<(SocketAddr, TcpS
         let mut cons = connections.lock().map_err(|_| {
             std::io::Error::new(std::io::ErrorKind::Other, "error locking mutex")
         })?;
-        for (_, connection) in cons.iter_mut() {
+        for (addr, connection) in cons.iter_mut() {
+            if peer_addr == *addr {
+                continue;
+            }
+
             if let Err(e) = connection.write_all(line.as_bytes()).and_then(|_| connection.write_all(b"\n")) {
                 eprintln!("Error reading line: {}", e);
             }

@@ -1,9 +1,9 @@
 mod connections;
 
-use std::io::{BufRead, BufReader, Result};
-use std::net::{ TcpListener, TcpStream};
-use std::thread;
 use connections::Connections;
+use std::io::{BufRead, BufReader, Result};
+use std::net::{TcpListener, TcpStream};
+use std::thread;
 
 fn handle_client(stream: TcpStream, connections: Connections) -> Result<()> {
     println!("New client connected...");

@@ -1,44 +1,46 @@
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
-use tokio::net::tcp::OwnedWriteHalf;
 use tokio::net::TcpStream;
+use tokio::net::tcp::OwnedWriteHalf;
 use tokio::sync::Mutex;
 
 #[derive(Clone)]
 pub struct Connections {
-    connections: Arc<Mutex<Vec<(SocketAddr, Arc<Mutex<OwnedWriteHalf>>)>>>,
+    connections: Arc<Mutex<HashMap<SocketAddr, (String, Arc<Mutex<OwnedWriteHalf>>)>>>,
 }
 
 impl Connections {
     pub fn new() -> Self {
         Self {
-            connections: Arc::new(Mutex::new(Vec::new())),
+            connections: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
-    pub async fn add(&self, addr: SocketAddr, stream: OwnedWriteHalf) {
+    pub async fn add(&self, addr: SocketAddr, stream: OwnedWriteHalf, nickname: String) {
         let wrapped = Arc::new(Mutex::new(stream));
         let mut cons = self.connections.lock().await;
-        cons.push((addr, wrapped));
+        cons.insert(addr, (nickname, wrapped));
     }
 
     pub async fn remove(&self, addr: SocketAddr) {
         let mut cons = self.connections.lock().await;
-        cons.retain(|(a, _)| *a != addr);
+        cons.remove(&addr);
     }
 
     pub async fn broadcast(&self, from: SocketAddr, msg: &str) {
         let mut cons = self.connections.lock().await;
 
-        cons.retain_mut(|(addr, conn)| {
+        for (addr, val) in cons.iter() {
             if *addr == from {
-                return true;
+                continue;
             }
 
+            let (nickname, conn) = val;
             let addr = *addr;
             let conn = Arc::clone(conn);
-            let msg = format!("{msg}\n");
+            let msg = format!("{nickname}: {msg}\n");
 
             tokio::spawn(async move {
                 let mut guard = conn.lock().await;
@@ -46,8 +48,6 @@ impl Connections {
                     eprintln!("error writing to {}: {}", addr, e);
                 }
             });
-
-            true
-        })
+        }
     }
 }

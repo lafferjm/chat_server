@@ -1,64 +1,79 @@
+use std::io::{BufRead, BufReader, Result, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::thread;
-use std::io::{BufRead, BufReader, Write};
 use std::sync::{Arc, Mutex};
+use std::thread;
 
-fn lock_connections(
-    connections:  &'_ Arc<Mutex<Vec<(SocketAddr, TcpStream)>>>
-) -> std::io::Result<std::sync::MutexGuard<'_, Vec<(SocketAddr, TcpStream)>>> {
-    connections.lock().map_err(|_| {
-        std::io::Error::new(std::io::ErrorKind::Other, "error locking mutex")
-    })
+#[derive(Clone)]
+struct Connections {
+    connections: Arc<Mutex<Vec<(SocketAddr, TcpStream)>>>,
 }
 
-fn add_connection(
-    connections: &Arc<Mutex<Vec<(SocketAddr, TcpStream)>>>,
-    addr: SocketAddr,
-    stream: &TcpStream
-) -> std::io::Result<()> {
-    let mut cons = lock_connections(connections)?;
-    cons.push((addr, stream.try_clone()?));
-    Ok(())
-}
-
-fn remove_connection(
-    connections: &Arc<Mutex<Vec<(SocketAddr, TcpStream)>>>,
-    addr: SocketAddr
-) -> std::io::Result<()> {
-    let mut cons = lock_connections(connections)?;
-    cons.retain(|(a, _)| *a != addr);
-    Ok(())
-}
-
-fn handle_client(stream: TcpStream, connections: Arc<Mutex<Vec<(SocketAddr, TcpStream)>>>) -> std::io::Result<()> {
-    println!("New client connected...");
-
-    {
-        let addr = stream.peer_addr()?;
-        add_connection(&connections, addr, &stream)?;
+impl Connections {
+    fn new() -> Self {
+        Self {
+            connections: Arc::new(Mutex::new(Vec::new())),
+        }
     }
 
-    // get peer_addr first, otherwise bufreader takes ownership and we have problems
+    fn add(&self, addr: SocketAddr, stream: &TcpStream) -> Result<()> {
+        let mut cons = self
+            .connections
+            .lock()
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::Other, "error locking mutex"))?;
+        cons.push((addr, stream.try_clone()?));
+        Ok(())
+    }
+
+    fn remove(&self, addr: SocketAddr) -> Result<()> {
+        let mut cons = self
+            .connections
+            .lock()
+            .map_err(|_| std::io::Error::new(std::io::ErrorKind::Other, "error locking mutex"))?;
+        cons.retain(|(a, _)| *a != addr);
+        Ok(())
+    }
+
+    fn broadcast(&self, from: SocketAddr, msg: &str) {
+        let mut cons = match self.connections.lock() {
+            Ok(guard) => guard,
+            Err(_) => return,
+        };
+
+        cons.retain_mut(|(addr, conn)| {
+            if *addr == from {
+                return true;
+            }
+
+            if let Err(e) = conn
+                .write_all(msg.as_bytes())
+                .and_then(|_| conn.write_all(b"\n"))
+            {
+                eprintln!("error writing to {}: {}", addr, e);
+                return false;
+            }
+            return true;
+        });
+    }
+}
+
+fn handle_client(stream: TcpStream, connections: Connections) -> Result<()> {
+    println!("New client connected...");
+
     let peer_addr = stream.peer_addr()?;
+    connections.add(peer_addr, &stream)?;
+
     let reader = BufReader::new(stream);
 
     for line in reader.lines() {
         let line = line?;
         println!("Line: {}", line);
 
-        let mut cons = lock_connections(&connections)?;
-        for (addr, connection) in cons.iter_mut() {
-            if peer_addr == *addr {
-                continue;
-            }
-            connection.write_all(line.as_bytes())?;
-            connection.write_all(b"\n")?;
-        }
+        connections.broadcast(peer_addr, line.as_str());
     }
 
     println!("Client disconnected...");
 
-    remove_connection(&connections, peer_addr)?;
+    connections.remove(peer_addr)?;
 
     Ok(())
 }
@@ -66,12 +81,12 @@ fn handle_client(stream: TcpStream, connections: Arc<Mutex<Vec<(SocketAddr, TcpS
 fn main() -> std::io::Result<()> {
     let listener = TcpListener::bind("127.0.0.1:7878")?;
 
-    let connections: Arc<Mutex<Vec<(SocketAddr, TcpStream)>>> = Arc::new(Mutex::new(Vec::new()));
+    let connections = Connections::new();
 
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
-                let connections = Arc::clone(&connections);
+                let connections = connections.clone();
 
                 thread::spawn(move || {
                     if let Err(e) = handle_client(stream, connections) {

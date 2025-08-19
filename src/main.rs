@@ -1,60 +1,9 @@
-use std::io::{BufRead, BufReader, Result, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
+mod connections;
+
+use std::io::{BufRead, BufReader, Result};
+use std::net::{ TcpListener, TcpStream};
 use std::thread;
-
-#[derive(Clone)]
-struct Connections {
-    connections: Arc<Mutex<Vec<(SocketAddr, TcpStream)>>>,
-}
-
-impl Connections {
-    fn new() -> Self {
-        Self {
-            connections: Arc::new(Mutex::new(Vec::new())),
-        }
-    }
-
-    fn add(&self, addr: SocketAddr, stream: &TcpStream) -> Result<()> {
-        let mut cons = self
-            .connections
-            .lock()
-            .map_err(|_| std::io::Error::new(std::io::ErrorKind::Other, "error locking mutex"))?;
-        cons.push((addr, stream.try_clone()?));
-        Ok(())
-    }
-
-    fn remove(&self, addr: SocketAddr) -> Result<()> {
-        let mut cons = self
-            .connections
-            .lock()
-            .map_err(|_| std::io::Error::new(std::io::ErrorKind::Other, "error locking mutex"))?;
-        cons.retain(|(a, _)| *a != addr);
-        Ok(())
-    }
-
-    fn broadcast(&self, from: SocketAddr, msg: &str) {
-        let mut cons = match self.connections.lock() {
-            Ok(guard) => guard,
-            Err(_) => return,
-        };
-
-        cons.retain_mut(|(addr, conn)| {
-            if *addr == from {
-                return true;
-            }
-
-            if let Err(e) = conn
-                .write_all(msg.as_bytes())
-                .and_then(|_| conn.write_all(b"\n"))
-            {
-                eprintln!("error writing to {}: {}", addr, e);
-                return false;
-            }
-            return true;
-        });
-    }
-}
+use connections::Connections;
 
 fn handle_client(stream: TcpStream, connections: Connections) -> Result<()> {
     println!("New client connected...");

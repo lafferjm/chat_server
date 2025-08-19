@@ -39,6 +39,11 @@ fn handle_client(stream: TcpStream, connections: Arc<Mutex<Vec<(SocketAddr, TcpS
 
     println!("Client disconnected...");
 
+    let mut cons = connections.lock().map_err(|_| {
+        std::io::Error::new(std::io::ErrorKind::Other, "error locking mutex")
+    })?;
+    cons.retain(|(addr, _)| *addr != peer_addr);
+
     Ok(())
 }
 

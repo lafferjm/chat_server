@@ -1,10 +1,13 @@
-use std::io::Write;
-use std::net::{SocketAddr, TcpStream};
-use std::sync::{Arc, Mutex};
+use std::net::SocketAddr;
+use std::sync::Arc;
+use tokio::io::AsyncWriteExt;
+use tokio::net::tcp::OwnedWriteHalf;
+use tokio::net::TcpStream;
+use tokio::sync::Mutex;
 
 #[derive(Clone)]
 pub struct Connections {
-    connections: Arc<Mutex<Vec<(SocketAddr, TcpStream)>>>,
+    connections: Arc<Mutex<Vec<(SocketAddr, Arc<Mutex<OwnedWriteHalf>>)>>>,
 }
 
 impl Connections {
@@ -14,43 +17,37 @@ impl Connections {
         }
     }
 
-    pub fn add(&self, addr: SocketAddr, stream: &TcpStream) -> std::io::Result<()> {
-        let mut cons = self
-            .connections
-            .lock()
-            .map_err(|_| std::io::Error::new(std::io::ErrorKind::Other, "error locking mutex"))?;
-        cons.push((addr, stream.try_clone()?));
-        Ok(())
+    pub async fn add(&self, addr: SocketAddr, stream: OwnedWriteHalf) {
+        let wrapped = Arc::new(Mutex::new(stream));
+        let mut cons = self.connections.lock().await;
+        cons.push((addr, wrapped));
     }
 
-    pub fn remove(&self, addr: SocketAddr) -> std::io::Result<()> {
-        let mut cons = self
-            .connections
-            .lock()
-            .map_err(|_| std::io::Error::new(std::io::ErrorKind::Other, "error locking mutex"))?;
+    pub async fn remove(&self, addr: SocketAddr) {
+        let mut cons = self.connections.lock().await;
         cons.retain(|(a, _)| *a != addr);
-        Ok(())
     }
 
-    pub fn broadcast(&self, from: SocketAddr, msg: &str) {
-        let mut cons = match self.connections.lock() {
-            Ok(guard) => guard,
-            Err(_) => return,
-        };
+    pub async fn broadcast(&self, from: SocketAddr, msg: &str) {
+        let mut cons = self.connections.lock().await;
 
         cons.retain_mut(|(addr, conn)| {
             if *addr == from {
                 return true;
             }
 
-            if let Err(e) = conn
-                .write_all(msg.as_bytes())
-                .and_then(|_| conn.write_all(b"\n"))
-            {
-                eprintln!("error writing to {}: {}", addr, e);
-                return false;
-            }
-            return true;
-        });
+            let addr = *addr;
+            let conn = Arc::clone(conn);
+            let msg = format!("{msg}\n");
+
+            tokio::spawn(async move {
+                let mut guard = conn.lock().await;
+                if let Err(e) = guard.write_all(msg.as_bytes()).await {
+                    eprintln!("error writing to {}: {}", addr, e);
+                }
+            });
+
+            true
+        })
     }
 }

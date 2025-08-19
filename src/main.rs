@@ -1,53 +1,46 @@
 mod connections;
 
 use connections::Connections;
-use std::io::{BufRead, BufReader, Result};
-use std::net::{TcpListener, TcpStream};
-use std::thread;
+use std::io::{Result};
 
-fn handle_client(stream: TcpStream, connections: Connections) -> Result<()> {
+use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncBufReadExt, BufReader};
+
+async fn handle_client(stream: TcpStream, connections: Connections) -> Result<()> {
     println!("New client connected...");
 
     let peer_addr = stream.peer_addr()?;
-    connections.add(peer_addr, &stream)?;
+    let (reader, writer) = stream.into_split();
+    connections.add(peer_addr, writer).await;
 
-    let reader = BufReader::new(stream);
+    let mut reader = BufReader::new(reader);
+    let mut line = String::new();
 
-    for line in reader.lines() {
-        let line = line?;
+    while reader.read_line(&mut line).await? != 0 {
+        let msg = line.trim_end().to_string();
         println!("Line: {}", line);
-
-        connections.broadcast(peer_addr, line.as_str());
+        connections.broadcast(peer_addr, &msg).await;
+        line.clear();
     }
 
     println!("Client disconnected...");
 
-    connections.remove(peer_addr)?;
+    connections.remove(peer_addr).await;
 
     Ok(())
 }
 
-fn main() -> std::io::Result<()> {
-    let listener = TcpListener::bind("127.0.0.1:7878")?;
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:7878").await?;
 
     let connections = Connections::new();
 
-    for stream in listener.incoming() {
-        match stream {
-            Ok(stream) => {
-                let connections = connections.clone();
-
-                thread::spawn(move || {
-                    if let Err(e) = handle_client(stream, connections) {
-                        eprintln!("Client handle error: {}", e);
-                    }
-                });
-            }
-            Err(e) => {
-                eprintln!("connection failed: {}", e);
-            }
-        }
+    loop {
+        let (stream, addr) = listener.accept().await?;
+        let cons = connections.clone();
+        tokio::spawn(async move  {
+            handle_client(stream, cons).await.unwrap()
+        });
     }
-
-    Ok(())
 }

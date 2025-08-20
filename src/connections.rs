@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
-use tokio::net::TcpStream;
 use tokio::net::tcp::OwnedWriteHalf;
 use tokio::sync::Mutex;
 
@@ -30,14 +29,20 @@ impl Connections {
     }
 
     pub async fn broadcast(&self, from: SocketAddr, msg: &str) {
-        let mut cons = self.connections.lock().await;
+        let cons = self.connections.lock().await;
+
+        let nickname = if let Some((nick, _)) = cons.get(&from) {
+            nick.clone()
+        } else {
+            "unknown".to_string()
+        };
 
         for (addr, val) in cons.iter() {
             if *addr == from {
                 continue;
             }
 
-            let (nickname, conn) = val;
+            let (_, conn) = val;
             let addr = *addr;
             let conn = Arc::clone(conn);
             let msg = format!("{nickname}: {msg}\n");

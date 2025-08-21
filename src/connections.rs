@@ -5,9 +5,14 @@ use tokio::io::AsyncWriteExt;
 use tokio::net::tcp::OwnedWriteHalf;
 use tokio::sync::Mutex;
 
+pub struct User {
+    nickname: String,
+    stream: Arc<Mutex<OwnedWriteHalf>>,
+}
+
 #[derive(Clone)]
 pub struct Connections {
-    connections: Arc<Mutex<HashMap<SocketAddr, (String, Arc<Mutex<OwnedWriteHalf>>)>>>,
+    connections: Arc<Mutex<HashMap<SocketAddr, User>>>,
 }
 
 impl Connections {
@@ -20,7 +25,10 @@ impl Connections {
     pub async fn add(&self, addr: SocketAddr, stream: OwnedWriteHalf, nickname: String) {
         let wrapped = Arc::new(Mutex::new(stream));
         let mut cons = self.connections.lock().await;
-        cons.insert(addr, (nickname, wrapped));
+        cons.insert(addr, User {
+            nickname,
+            stream: wrapped,
+        });
     }
 
     pub async fn remove(&self, addr: SocketAddr) {
@@ -31,8 +39,8 @@ impl Connections {
     pub async fn broadcast(&self, from: SocketAddr, msg: &str) {
         let cons = self.connections.lock().await;
 
-        let nickname = if let Some((nick, _)) = cons.get(&from) {
-            nick.clone()
+        let nickname = if let Some(user) = cons.get(&from) {
+            user.nickname.clone()
         } else {
             "unknown".to_string()
         };
@@ -42,9 +50,9 @@ impl Connections {
                 continue;
             }
 
-            let (_, conn) = val;
+            let user= val;
             let addr = *addr;
-            let conn = Arc::clone(conn);
+            let conn = Arc::clone(&user.stream);
             let msg = format!("{nickname}: {msg}\n");
 
             tokio::spawn(async move {
